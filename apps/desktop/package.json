@@ -20,7 +20,7 @@
     "ssh2": "^1.16.0"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.12",
     "@types/ssh2": "^1.15.0",
     "electron": "34.5.8",
     "electron-builder": "^25.1.8",
