@@ -67,12 +67,12 @@ jobs:
             throw "无法从 OmniVPN.exe 提取有效内嵌图标"
           }
           Write-Host "Windows EXE icon & metadata verified ($($ico.Width)x$($ico.Height))"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-installers
           path: |
             apps/desktop/release/*.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ota-ui
           path: |
@@ -228,7 +228,7 @@ jobs:
               echo "提示：已使用 Developer ID 签名，未配置 APP_STORE_CONNECT_API_KEY_*，跳过在线公证。"
             fi
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-installers
           path: |
@@ -271,7 +271,7 @@ jobs:
           mkdir -p server-dist
           tar -czf "server-dist/omnivpn-linux-daemon-${TAG}.tar.gz" -C apps/linux-daemon dist public deploy package.json
           tar -czf "server-dist/omnivpn-sync-server-${TAG}.tar.gz" -C sync-server dist Dockerfile package.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-installers
           path: |
@@ -349,7 +349,7 @@ jobs:
           cp "$ARM64_APK" "android-dist/OmniVPN-${VER}-android-arm64.apk"
           cp "$UNIV_APK" "android-dist/OmniVPN-${VER}-android.apk"
           ls -lh android-dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apk
           path: |
@@ -573,7 +573,7 @@ jobs:
           cp -R "$PERSONAL_APP_PATH" apps/ios/build/ipa-personal/Payload/OmniVPNPersonal.app
           (cd apps/ios/build/ipa-personal && zip -qry "${GITHUB_WORKSPACE}/ios-dist/OmniVPN-${VER}-ios-personal-unsigned.ipa" Payload)
           ls -lh ios-dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios-ipa
           path: |
