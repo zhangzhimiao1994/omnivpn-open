@@ -374,7 +374,7 @@ jobs:
       - run: node scripts/gen-icon.mjs
       - name: Restore iOS Libbox.xcframework cache
         id: libbox-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: apps/ios/Frameworks/Libbox.xcframework
           key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-xcode26-v1
@@ -384,7 +384,7 @@ jobs:
           SING_BOX_VER="${SING_BOX_VER}" bash apps/ios/scripts/fetch-libbox.sh --skip-xcodegen
       - name: Save iOS Libbox.xcframework cache
         if: steps.libbox-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: apps/ios/Frameworks/Libbox.xcframework
           key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-xcode26-v1
