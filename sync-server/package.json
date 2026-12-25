@@ -1,0 +1,16 @@
+{
+  "name": "@omnivpn/sync-server",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "OmniVPN 六端零知识加密同步中枢 (AES-256-GCM 密文托管)",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "npm run build && node dist/index.js",
+    "start": "node dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3"
+  }
+}

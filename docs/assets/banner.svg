@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="OmniVPN Banner">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#020617" />
+      <stop offset="55%" stop-color="#0b132b" />
+      <stop offset="100%" stop-color="#042f2e" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#34d399" />
+    </linearGradient>
+    <radialGradient id="glow" cx="20%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="320" rx="20" fill="url(#bg)" />
+  <rect width="1200" height="320" rx="20" fill="url(#glow)" />
+  <rect x="1" y="1" width="1198" height="318" rx="19" fill="none" stroke="#1e293b" stroke-width="2" />
+
+  <!-- Shield Emblem -->
+  <g transform="translate(88, 86)">
+    <rect width="148" height="148" rx="34" fill="url(#accent)" />
+    <path d="M74 28 L114 44 V78 C114 102 96 118 74 126 C52 118 34 102 34 78 V44 Z" fill="#020617" fill-opacity="0.92" />
+    <path d="M58 77 L70 89 L94 61" fill="none" stroke="#34d399" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+
+  <!-- Title & Tagline -->
+  <text x="276" y="138" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="60" font-weight="800" letter-spacing="-1">OmniVPN</text>
+  <rect x="572" y="98" width="96" height="32" rx="16" fill="#0f172a" stroke="#22d3ee" stroke-opacity="0.5" />
+  <text x="620" y="119" text-anchor="middle" fill="#22d3ee" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">v1.0.16</text>
+
+  <text x="276" y="180" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="500">
+    Multi-Core Proxy · Self-Hosted VPN · 8-Platform Unlock Probe · E2EE Sync
+  </text>
+
+  <!-- Platform Pills -->
+  <g transform="translate(276, 208)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600">
+    <rect x="0" y="0" width="96" height="32" rx="16" fill="#0f172a" stroke="#334155" />
+    <text x="48" y="21" text-anchor="middle" fill="#e2e8f0">Windows</text>
+
+    <rect x="108" y="0" width="86" height="32" rx="16" fill="#0f172a" stroke="#334155" />
+    <text x="151" y="21" text-anchor="middle" fill="#e2e8f0">macOS</text>
+
+    <rect x="206" y="0" width="76" height="32" rx="16" fill="#0f172a" stroke="#334155" />
+    <text x="244" y="21" text-anchor="middle" fill="#e2e8f0">Linux</text>
+
+    <rect x="294" y="0" width="92" height="32" rx="16" fill="#0f172a" stroke="#334155" />
+    <text x="340" y="21" text-anchor="middle" fill="#e2e8f0">Android</text>
+
+    <rect x="398" y="0" width="66" height="32" rx="16" fill="#0f172a" stroke="#334155" />
+    <text x="431" y="21" text-anchor="middle" fill="#e2e8f0">iOS</text>
+
+    <rect x="476" y="0" width="122" height="32" rx="16" fill="#0f172a" stroke="#334155" />
+    <text x="537" y="21" text-anchor="middle" fill="#e2e8f0">HarmonyOS</text>
+
+    <rect x="610" y="0" width="140" height="32" rx="16" fill="#064e3b" stroke="#10b981" stroke-opacity="0.6" />
+    <text x="680" y="21" text-anchor="middle" fill="#6ee7b7">Docker / OpenWrt</text>
+  </g>
+</svg>

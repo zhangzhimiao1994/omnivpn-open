@@ -1,0 +1,648 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+env:
+  SING_BOX_VER: "1.14.9"
+  HEV_TUNNEL_VER: "2.21.0"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run test
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: npm run pack:ota
+      - run: node scripts/gen-icon.mjs
+      - name: Bundle sing-box Windows core
+        shell: pwsh
+        run: |
+          $ver = $env:SING_BOX_VER
+          $dest = "apps/desktop/resources/cores"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v${ver}/sing-box-${ver}-windows-amd64.zip" -OutFile "sb-win.zip"
+          Expand-Archive -Path "sb-win.zip" -DestinationPath "sb-win" -Force
+          $exe = Get-ChildItem "sb-win" -Recurse -Filter "sing-box.exe" | Select-Object -First 1
+          Copy-Item $exe.FullName "$dest/sing-box.exe" -Force
+          & "$dest/sing-box.exe" version
+      - name: Run Windows 6-platform & Electron gate tests
+        run: |
+          npm run build:desktop
+          node scripts/test-all-platforms.mjs
+      - run: npm run pack:win --workspace=@omnivpn/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Verify Windows EXE embedded icon and metadata
+        shell: pwsh
+        run: |
+          $exePath = Resolve-Path "apps/desktop/release/win-unpacked/OmniVPN.exe"
+          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exePath.Path)
+          Write-Host "EXE ProductName=$($info.ProductName) FileVersion=$($info.FileVersion)"
+          if ($info.ProductName -ne "OmniVPN") {
+            throw "rcedit 未生效：OmniVPN.exe ProductName=$($info.ProductName)（预期 OmniVPN）"
+          }
+          Add-Type -AssemblyName System.Drawing
+          $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath.Path)
+          if (-not $ico -or $ico.Width -lt 16) {
+            throw "无法从 OmniVPN.exe 提取有效内嵌图标"
+          }
+          Write-Host "Windows EXE icon & metadata verified ($($ico.Width)x$($ico.Height))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            apps/desktop/release/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ota-ui
+          path: |
+            release-ota/omnivpn-web-ui.zip
+            release-ota/omnivpn-ota.json
+
+  build-macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: npm run pack:ota
+      - run: node scripts/gen-icon.mjs
+      - name: Import macOS Developer ID certificate (if configured)
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_P12_PASSWORD: ${{ secrets.MAC_CERT_P12_PASSWORD }}
+        run: |
+          if [ -n "${MAC_CERT_P12_BASE64:-}" ]; then
+            echo "检测到 macOS Developer ID 证书，导入临时钥匙串..."
+            KEYCHAIN_PATH="${RUNNER_TEMP}/omnivpn-mac.keychain-db"
+            KEYCHAIN_PASS="omnivpn-mac-$(date +%s)"
+            P12_PATH="${RUNNER_TEMP}/mac-dev-id.p12"
+            node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.MAC_CERT_P12_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$P12_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            curl -fsSL "https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer" -o "${RUNNER_TEMP}/DevIDG2.cer" || true
+            if [ -s "${RUNNER_TEMP}/DevIDG2.cer" ]; then
+              security import "${RUNNER_TEMP}/DevIDG2.cer" -k "$KEYCHAIN_PATH" -A || true
+            fi
+            MAC_PASS=$(printf '%s' "${MAC_CERT_P12_PASSWORD:-}" | tr -d '\r\n')
+            security import "$P12_PATH" -P "$MAC_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
+            security default-keychain -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+            SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+            if [ -n "$SIGN_ID" ]; then
+              echo "MAC_SIGN_IDENTITY=${SIGN_ID}" >> "$GITHUB_ENV"
+              echo "已启用 macOS 官方签名身份: ${SIGN_ID}"
+            fi
+          fi
+      - name: Pack macOS arm64 with embedded sing-box
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          chmod +x apps/desktop/scripts/Fix-macOS-Damaged.command
+          curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-darwin-arm64.tar.gz" -o sb-arm64.tar.gz
+          tar -xzf sb-arm64.tar.gz
+          cp "sing-box-${SING_BOX_VER}-darwin-arm64/sing-box" apps/desktop/resources/cores/sing-box
+          chmod +x apps/desktop/resources/cores/sing-box
+          npm run test
+          npm run build:desktop
+          OMNIVPN_SKIP_ELECTRON_SMOKE=1 node scripts/test-all-platforms.mjs
+          npm run pack:mac:arm64 --workspace=@omnivpn/desktop
+      - name: Pack macOS x64 with embedded sing-box
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          mkdir -p apps/desktop/resources/cores
+          curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-darwin-amd64.tar.gz" -o sb-amd64.tar.gz
+          tar -xzf sb-amd64.tar.gz
+          cp "sing-box-${SING_BOX_VER}-darwin-amd64/sing-box" apps/desktop/resources/cores/sing-box
+          chmod +x apps/desktop/resources/cores/sing-box
+          npm run pack:mac:x64 --workspace=@omnivpn/desktop
+      - name: Sign & notarize macOS DMGs (if Developer ID & API Key configured)
+        env:
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          if [ -n "${MAC_SIGN_IDENTITY:-}" ]; then
+            for dmg in apps/desktop/release/*.dmg; do
+              echo "签名 DMG: $dmg"
+              codesign --force --timestamp --sign "$MAC_SIGN_IDENTITY" "$dmg"
+            done
+            if [ -n "${APP_STORE_CONNECT_API_KEY_BASE64:-}" ] && [ -n "${APP_STORE_CONNECT_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
+              ASC_KEY_ID=$(printf '%s' "${APP_STORE_CONNECT_KEY_ID}" | tr -d '\r\n ')
+              ASC_ISSUER_ID=$(printf '%s' "${APP_STORE_CONNECT_ISSUER_ID}" | tr -d '\r\n ')
+              KEY_PATH="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
+              node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$KEY_PATH"
+              DMG_LIST=()
+              SUB_IDS=()
+              for dmg in apps/desktop/release/*.dmg; do
+                echo "提交苹果官方公证 (notarytool): $dmg"
+                SUB_JSON="${RUNNER_TEMP}/submit-$(basename "$dmg").json"
+                xcrun notarytool submit "$dmg" \
+                  --key "$KEY_PATH" \
+                  --key-id "${ASC_KEY_ID}" \
+                  --issuer "${ASC_ISSUER_ID}" \
+                  --output-format json > "$SUB_JSON"
+                cat "$SUB_JSON"
+                SUB_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).id || "")' "$SUB_JSON")
+                DMG_LIST+=("$dmg")
+                SUB_IDS+=("$SUB_ID")
+              done
+
+              WAIT_PIDS=()
+              WAIT_FILES=()
+              for i in "${!DMG_LIST[@]}"; do
+                dmg="${DMG_LIST[$i]}"
+                sid="${SUB_IDS[$i]}"
+                WAIT_JSON="${RUNNER_TEMP}/wait-$(basename "$dmg").json"
+                WAIT_FILES+=("$WAIT_JSON")
+                echo "并行等待公证结果 ($dmg, id=$sid, 最长 15 分钟)..."
+                (
+                  xcrun notarytool wait "$sid" \
+                    --key "$KEY_PATH" \
+                    --key-id "${ASC_KEY_ID}" \
+                    --issuer "${ASC_ISSUER_ID}" \
+                    --timeout 15m \
+                    --output-format json > "$WAIT_JSON"
+                ) &
+                WAIT_PIDS+=("$!")
+              done
+
+              for i in "${!DMG_LIST[@]}"; do
+                dmg="${DMG_LIST[$i]}"
+                sid="${SUB_IDS[$i]}"
+                pid="${WAIT_PIDS[$i]}"
+                WAIT_JSON="${WAIT_FILES[$i]}"
+                if wait "$pid"; then
+                  cat "$WAIT_JSON"
+                  NOTARY_STATUS=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).status || "")' "$WAIT_JSON")
+                  if [ "$NOTARY_STATUS" = "Accepted" ]; then
+                    xcrun stapler staple "$dmg"
+                    xcrun stapler validate "$dmg"
+                    echo "公证并装订票据成功: $dmg"
+                  elif [ "$NOTARY_STATUS" = "Invalid" ]; then
+                    echo "ERROR: 公证未通过 (id=$sid)，拉取苹果详细诊断日志："
+                    xcrun notarytool log "$sid" \
+                      --key "$KEY_PATH" \
+                      --key-id "${ASC_KEY_ID}" \
+                      --issuer "${ASC_ISSUER_ID}" || true
+                    exit 1
+                  else
+                    echo "WARN: 公证状态=${NOTARY_STATUS} (id=$sid)，保留官方 Developer ID 签名包继续发布。"
+                  fi
+                else
+                  echo "WARN: 苹果公证排队超时（id=$sid），保留官方 Developer ID 签名包继续发布。"
+                fi
+              done
+            else
+              echo "提示：已使用 Developer ID 签名，未配置 APP_STORE_CONNECT_API_KEY_*，跳过在线公证。"
+            fi
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-installers
+          path: |
+            apps/desktop/release/*.dmg
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run test
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: npm run pack:ota
+      - run: node scripts/gen-icon.mjs
+      - name: Bundle sing-box Linux core
+        run: |
+          mkdir -p apps/desktop/resources/cores
+          curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-linux-amd64.tar.gz" -o sb-linux.tar.gz
+          tar -xzf sb-linux.tar.gz
+          cp "sing-box-${SING_BOX_VER}-linux-amd64/sing-box" apps/desktop/resources/cores/sing-box
+          chmod +x apps/desktop/resources/cores/sing-box
+          ./apps/desktop/resources/cores/sing-box version
+      - run: npm run build:desktop
+      - run: npm run build:linux
+      - run: npm run build:sync
+      - name: Run Linux Daemon, Sync Server & 6-platform gate tests
+        run: |
+          node scripts/smoke-test.mjs
+          OMNIVPN_SKIP_ELECTRON_SMOKE=1 node scripts/test-all-platforms.mjs
+      - run: npm run pack:linux --workspace=@omnivpn/desktop
+      - name: Pack server archives
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          mkdir -p server-dist
+          tar -czf "server-dist/omnivpn-linux-daemon-${TAG}.tar.gz" -C apps/linux-daemon dist public deploy package.json
+          tar -czf "server-dist/omnivpn-sync-server-${TAG}.tar.gz" -C sync-server dist Dockerfile package.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: |
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            server-dist/*.tar.gz
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: npm run pack:ota
+      - run: node scripts/gen-icon.mjs
+      - name: Bundle Android sing-box and hev-socks5-tunnel
+        run: |
+          mkdir -p apps/android/app/libs
+          curl -fSL "https://github.com/heiher/hev-socks5-tunnel/releases/download/${HEV_TUNNEL_VER}/hev-socks5-tunnel.aar" -o apps/android/app/libs/hev-socks5-tunnel.aar
+
+          for pair in "arm64:arm64-v8a" "arm:armeabi-v7a" "amd64:x86_64"; do
+            ARCH="${pair%%:*}"
+            ABI="${pair##*:}"
+            mkdir -p "apps/android/app/src/main/jniLibs/${ABI}"
+            curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-android-${ARCH}.tar.gz" -o "sb-${ARCH}.tar.gz"
+            tar -xzf "sb-${ARCH}.tar.gz"
+            cp "sing-box-${SING_BOX_VER}-android-${ARCH}/sing-box" "apps/android/app/src/main/jniLibs/${ABI}/libsingbox.so"
+            chmod +x "apps/android/app/src/main/jniLibs/${ABI}/libsingbox.so"
+          done
+          ls -lh apps/android/app/libs/ apps/android/app/src/main/jniLibs/*/libsingbox.so
+      - name: Decode Android release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is missing!"
+            exit 1
+          fi
+          KS_PATH="${RUNNER_TEMP}/omnivpn-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+          test -s "$KS_PATH"
+          echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
+      - name: Run Android Kotlin JVM unit tests
+        run: gradle -p apps/android testDebugUnitTest --no-daemon
+      - name: Build Android APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          gradle -p apps/android assembleRelease --no-daemon
+          APKSIGNER=$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner | sort -V | tail -n 1)
+          ARM64_APK="apps/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          UNIV_APK="apps/android/app/build/outputs/apk/release/app-universal-release.apk"
+          CERT_INFO=$("$APKSIGNER" verify --print-certs "$ARM64_APK")
+          echo "$CERT_INFO"
+          echo "$CERT_INFO" | grep -q "CN=OmniVPN"
+          "$APKSIGNER" verify --print-certs "$UNIV_APK" | grep -q "CN=OmniVPN"
+          mkdir -p android-dist
+          cp "$ARM64_APK" "android-dist/OmniVPN-${VER}-android-arm64.apk"
+          cp "$UNIV_APK" "android-dist/OmniVPN-${VER}-android.apk"
+          ls -lh android-dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: |
+            android-dist/*.apk
+
+  build-ios:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: npm run pack:ota
+      - run: node scripts/gen-icon.mjs
+      - name: Restore iOS Libbox.xcframework cache
+        id: libbox-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: apps/ios/Frameworks/Libbox.xcframework
+          key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-xcode26-v1
+      - name: Build Libbox.xcframework & sync offline rules
+        run: |
+          chmod +x apps/ios/scripts/fetch-libbox.sh
+          SING_BOX_VER="${SING_BOX_VER}" bash apps/ios/scripts/fetch-libbox.sh --skip-xcodegen
+      - name: Save iOS Libbox.xcframework cache
+        if: steps.libbox-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: apps/ios/Frameworks/Libbox.xcframework
+          key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-xcode26-v1
+      - name: Run iOS Swift core unit tests
+        run: |
+          swiftc \
+            apps/ios/OmniVPN/L10n.swift \
+            apps/ios/OmniVPN/Models.swift \
+            apps/ios/OmniVPN/NodeUriParser.swift \
+            apps/ios/OmniVPN/SingBoxConfigBuilder.swift \
+            apps/ios/OmniVPN/CloudSyncService.swift \
+            apps/ios/PacketTunnel/IosConfigSanitizer.swift \
+            apps/ios/scripts/test-ios-config.swift \
+            -o /tmp/test-ios-config
+          /tmp/test-ios-config
+      - name: Generate Xcode project & build iOS IPA
+        env:
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_P12_PASSWORD: ${{ secrets.IOS_CERT_P12_PASSWORD }}
+          IOS_APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 }}
+          IOS_TUNNEL_PROFILE_BASE64: ${{ secrets.IOS_TUNNEL_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE26" ]; then
+            sudo xcode-select -s "$XCODE26/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          brew install xcodegen
+
+          CLEAN_BUNDLE_ID=$(printf '%s' "${IOS_BUNDLE_ID:-}" | tr -d '\r\n ')
+          CLEAN_TEAM_ID=$(printf '%s' "${IOS_TEAM_ID:-}" | tr -d '\r\n ')
+          sed -i '' "s/MARKETING_VERSION: \"[^\"]*\"/MARKETING_VERSION: \"${VER}\"/g" apps/ios/project.yml
+          if [ -n "${CLEAN_BUNDLE_ID}" ]; then
+            APP_GROUP="group.${CLEAN_BUNDLE_ID}"
+            sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: com.omnivpn.ios.PacketTunnel/PRODUCT_BUNDLE_IDENTIFIER: ${CLEAN_BUNDLE_ID}.PacketTunnel/g" apps/ios/project.yml
+            sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: com.omnivpn.ios/PRODUCT_BUNDLE_IDENTIFIER: ${CLEAN_BUNDLE_ID}/g" apps/ios/project.yml
+            sed -i '' "s/group.com.omnivpn.shared/${APP_GROUP}/g" apps/ios/project.yml
+          fi
+          if [ -n "${CLEAN_TEAM_ID}" ]; then
+            sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"${CLEAN_TEAM_ID}\"/g" apps/ios/project.yml
+          fi
+
+          mkdir -p ios-dist
+
+          if [ -n "${IOS_CERT_P12_BASE64:-}" ] && [ -n "${IOS_APP_PROFILE_BASE64:-}" ] && [ -n "${IOS_TUNNEL_PROFILE_BASE64:-}" ]; then
+            echo "检测到 Apple 签名 Secrets，开始构建已签名 iOS .ipa..."
+            KEYCHAIN_PATH="${RUNNER_TEMP}/omnivpn-ios.keychain-db"
+            KEYCHAIN_PASS="omnivpn-ci-$(date +%s)"
+            P12_PATH="${RUNNER_TEMP}/cert.p12"
+            APP_PROF="${RUNNER_TEMP}/app.mobileprovision"
+            TUN_PROF="${RUNNER_TEMP}/tunnel.mobileprovision"
+
+            node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.IOS_CERT_P12_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$P12_PATH"
+            node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.IOS_APP_PROFILE_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$APP_PROF"
+            node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.IOS_TUNNEL_PROFILE_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$TUN_PROF"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            IOS_PASS=$(printf '%s' "${IOS_CERT_P12_PASSWORD:-}" | tr -d '\r\n')
+            security import "$P12_PATH" -P "$IOS_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
+            security default-keychain -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+            APP_PLIST=$(security cms -D -i "$APP_PROF")
+            TUN_PLIST=$(security cms -D -i "$TUN_PROF")
+            APP_UUID=$(printf '%s' "$APP_PLIST" | plutil -extract UUID raw -)
+            TUN_UUID=$(printf '%s' "$TUN_PLIST" | plutil -extract UUID raw -)
+            APP_NAME=$(printf '%s' "$APP_PLIST" | plutil -extract Name raw -)
+            TUN_NAME=$(printf '%s' "$TUN_PLIST" | plutil -extract Name raw -)
+            cp "$APP_PROF" ~/Library/MobileDevice/Provisioning\ Profiles/"${APP_UUID}.mobileprovision"
+            cp "$TUN_PROF" ~/Library/MobileDevice/Provisioning\ Profiles/"${TUN_UUID}.mobileprovision"
+
+            if printf '%s' "$APP_PLIST" | grep -q "<key>ProvisionedDevices</key>"; then
+              EXPORT_METHOD="ad-hoc"
+            else
+              EXPORT_METHOD="app-store-connect"
+            fi
+            echo "检测到描述文件类型: ${EXPORT_METHOD} (App=${APP_NAME}, Tunnel=${TUN_NAME})"
+
+            # 为主 App 与 PacketTunnel 分别注入手动签名配置，确保多 Target 精确匹配各自 Profile
+            APP_NAME_ENV="$APP_NAME" TUN_NAME_ENV="$TUN_NAME" node -e '
+              const fs = require("fs");
+              let yml = fs.readFileSync("apps/ios/project.yml", "utf8");
+              let idx = 0;
+              const profiles = [process.env.APP_NAME_ENV, process.env.TUN_NAME_ENV];
+              yml = yml.replace(/CODE_SIGN_STYLE: Automatic/g, () => {
+                const prof = profiles[idx++] || profiles[0];
+                return [
+                  "CODE_SIGN_STYLE: Manual",
+                  "        CODE_SIGN_IDENTITY: \"Apple Distribution\"",
+                  `        PROVISIONING_PROFILE_SPECIFIER: "${prof}"`,
+                ].join("\n");
+              });
+              fs.writeFileSync("apps/ios/project.yml", yml, "utf8");
+            '
+
+            (cd apps/ios && xcodegen generate)
+
+            BUNDLE_ID="${CLEAN_BUNDLE_ID:-com.omnivpn.ios}"
+            xcodebuild -project apps/ios/OmniVPN.xcodeproj \
+              -scheme OmniVPN \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath apps/ios/build/OmniVPN.xcarchive \
+              DEVELOPMENT_TEAM="${CLEAN_TEAM_ID}" \
+              archive
+
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0"><dict>' \
+              "<key>method</key><string>${EXPORT_METHOD}</string>" \
+              '<key>signingStyle</key><string>manual</string>' \
+              "<key>teamID</key><string>${CLEAN_TEAM_ID}</string>" \
+              '<key>provisioningProfiles</key><dict>' \
+              "<key>${BUNDLE_ID}</key><string>${APP_NAME}</string>" \
+              "<key>${BUNDLE_ID}.PacketTunnel</key><string>${TUN_NAME}</string>" \
+              '</dict></dict></plist>' > "${RUNNER_TEMP}/ExportOptions.plist"
+
+            xcodebuild -exportArchive \
+              -archivePath apps/ios/build/OmniVPN.xcarchive \
+              -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
+              -exportPath apps/ios/build/export
+            cp apps/ios/build/export/OmniVPN.ipa "ios-dist/OmniVPN-${VER}-ios.ipa"
+
+            if [ "${EXPORT_METHOD}" = "app-store-connect" ] && [ -n "${APP_STORE_CONNECT_API_KEY_BASE64:-}" ] && [ -n "${APP_STORE_CONNECT_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
+              echo "检测到 App Store Connect API Key，正在自动上传至 TestFlight / App Store Connect..."
+              ASC_KEY_ID=$(printf '%s' "${APP_STORE_CONNECT_KEY_ID}" | tr -d '\r\n ')
+              ASC_ISSUER_ID=$(printf '%s' "${APP_STORE_CONNECT_ISSUER_ID}" | tr -d '\r\n ')
+              mkdir -p ~/.appstoreconnect/private_keys
+              node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+              xcrun altool --upload-app \
+                -f "ios-dist/OmniVPN-${VER}-ios.ipa" \
+                --type ios \
+                --apiKey "${ASC_KEY_ID}" \
+                --apiIssuer "${ASC_ISSUER_ID}" || echo "WARN: 自动上传 TestFlight 未成功（请确认已在 App Store Connect 新建 Bundle ID=${BUNDLE_ID} 的 App 记录），已签名 .ipa 仍会正常发布至 GitHub Release。"
+            fi
+          else
+            (cd apps/ios && xcodegen generate)
+            echo "未配置 Apple 签名 Secrets，构建未签名真机 ARM64 .ipa（支持 TrollStore / 个人证书重签）..."
+            xcodebuild -project apps/ios/OmniVPN.xcodeproj \
+              -scheme OmniVPN \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath apps/ios/build/dd \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
+
+            APP_PATH="apps/ios/build/dd/Build/Products/Release-iphoneos/OmniVPN.app"
+            test -d "$APP_PATH"
+            test -d "$APP_PATH/PlugIns/PacketTunnel.appex"
+            mkdir -p apps/ios/build/ipa/Payload
+            cp -R "$APP_PATH" apps/ios/build/ipa/Payload/OmniVPN.app
+            (cd apps/ios/build/ipa && zip -qry "${GITHUB_WORKSPACE}/ios-dist/OmniVPN-${VER}-ios-unsigned.ipa" Payload)
+          fi
+
+          echo "=== 开始构建 iOS 全功能自用版 (OmniVPN Pro / 绝不上传 App Store Connect) ==="
+          sed -i '' "s/MARKETING_VERSION: \"[^\"]*\"/MARKETING_VERSION: \"${VER}\"/g" apps/ios/project-personal.yml
+          (cd apps/ios && xcodegen generate --spec project-personal.yml)
+          xcodebuild -project apps/ios/OmniVPNPersonal.xcodeproj \
+            -scheme OmniVPNPersonal \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath apps/ios/build/dd-personal \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          PERSONAL_APP_PATH="apps/ios/build/dd-personal/Build/Products/Release-iphoneos/OmniVPNPersonal.app"
+          test -d "$PERSONAL_APP_PATH"
+          test -d "$PERSONAL_APP_PATH/PlugIns/PacketTunnel.appex"
+          mkdir -p apps/ios/build/ipa-personal/Payload
+          cp -R "$PERSONAL_APP_PATH" apps/ios/build/ipa-personal/Payload/OmniVPNPersonal.app
+          (cd apps/ios/build/ipa-personal && zip -qry "${GITHUB_WORKSPACE}/ios-dist/OmniVPN-${VER}-ios-personal-unsigned.ipa" Payload)
+          ls -lh ios-dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: |
+            ios-dist/*.ipa
+
+  publish-release:
+    needs: [build-windows, build-macos, build-linux, build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+          merge-multiple: true
+      - name: Generate checksums and publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p flat-assets
+          find all-assets -type f -exec mv -f {} flat-assets/ \;
+          (cd flat-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh flat-assets
+
+          OTA_META_LINE=""
+          if [ -f flat-assets/omnivpn-ota.json ]; then
+            OTA_MIN_NATIVE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("flat-assets/omnivpn-ota.json","utf8")).minNativeVersion || "1.0.25")')
+            OTA_SHA=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("flat-assets/omnivpn-ota.json","utf8")).sha256 || "")')
+            if [ -n "${OTA_SHA}" ]; then
+              OTA_META_LINE="<!-- ota:minNative=${OTA_MIN_NATIVE};sha256=${OTA_SHA} -->"
+            fi
+          fi
+
+          cat > release-notes.md <<EOF
+          ## 下载与安装 (${TAG})
+
+          安装包已内置 \`sing-box ${SING_BOX_VER}\` 核心（Android 同时内置 \`hev-socks5-tunnel\` 隧道库），安装后直接导入订阅即可使用。
+          已安装 \`v1.0.25+\` 桌面端 / Android 客户端支持 **~250KB 应用内极速热更新（免重装）**。
+
+          | 平台 | 文件 | 说明 |
+          | :--- | :--- | :--- |
+          | 应用内极速热更新 (OTA) | \`omnivpn-web-ui.zip\` | 约 250KB 增量热更新包（桌面端 / Android 应用内 0.5 秒无感更新，免重装） |
+          | Windows (x64) | \`OmniVPN-Setup-${VER}-win-x64.exe\` | 标准安装版（内置 sing-box，支持应用内静默无缝升级） |
+          | Windows (x64) | \`OmniVPN-Portable-${VER}-win-x64.exe\` | 免安装便携版（内置 sing-box） |
+          | macOS (Apple Silicon) | \`OmniVPN-${VER}-mac-arm64.dmg\` | M 系列芯片（内置 arm64 sing-box） |
+          | macOS (Intel) | \`OmniVPN-${VER}-mac-x64.dmg\` | Intel 芯片（内置 amd64 sing-box） |
+          | Linux (x64) | \`OmniVPN-${VER}-linux-x86_64.AppImage\` / \`OmniVPN-${VER}-linux-amd64.deb\` | 桌面安装包（内置 sing-box） |
+          | Android (主流 64 位推荐) | \`OmniVPN-${VER}-android-arm64.apk\` | 约 28MB 精简版（内置 arm64 sing-box + TUN + 精确规则集） |
+          | Android (全架构通用) | \`OmniVPN-${VER}-android.apk\` | 全架构兼容版（老旧 32 位手机或模拟器使用） |
+          | iOS (ARM64) | \`OmniVPN-${VER}-ios-unsigned.ipa\`（或已签名 \`.ipa\`） | 内置 \`sing-box ${SING_BOX_VER}\` Libbox + 50MB 内存保护 + 离线规则集，支持巨魔/自签/Xcode 装机与 TestFlight（详见 [iOS 安装指南](https://github.com/zhangzhimiao1994/omnivpn-open/blob/main/docs/IOS_GUIDE.md)） |
+          | Linux / NAS 服务端 | \`omnivpn-linux-daemon-${TAG}.tar.gz\` | 无头守护进程与 Web 控制台 |
+          | 加密同步服务端 | \`omnivpn-sync-server-${TAG}.tar.gz\` | 自建同步中枢 |
+
+          ${OTA_META_LINE}
+
+          > **macOS 首次打开提示「已损坏，无法打开」解决方法**：开源免费版尚未购买 Apple 开发者公证证书，macOS Gatekeeper 会拦截从浏览器或微信下载的未公证应用（并非文件损坏）。将 \`OmniVPN.app\` 拖入「应用程序」后，在终端执行一行命令即可正常打开（也可右键打开 DMG 内的 \`Fix-macOS-Damaged.command\`）：
+          > \`\`\`bash
+          > xattr -cr /Applications/OmniVPN.app
+          > \`\`\`
+          >
+          > **iOS 安装说明**：iOS 系统要求 VPN（\`NetworkExtension\`）必须使用付费 Apple 开发者证书或巨魔商店（TrollStore）签名安装。拥有 Apple 开发者账号可直接按 [docs/IOS_GUIDE.md](https://github.com/zhangzhimiao1994/omnivpn-open/blob/main/docs/IOS_GUIDE.md) 5 分钟完成 Xcode 真机安装 / TestFlight / CI 自动签名。HarmonyOS NEXT (\`.hap\`) 请在本地打开 \`apps/harmonyos\` 签名编译。
+
+          完整变更说明见 [CHANGELOG.md](https://github.com/zhangzhimiao1994/omnivpn-open/blob/main/CHANGELOG.md)，校验请核对 \`SHA256SUMS.txt\`。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md
+            gh release upload "$TAG" flat-assets/* --clobber
+          else
+            gh release create "$TAG" flat-assets/* --title "$TAG" --notes-file release-notes.md
+          fi

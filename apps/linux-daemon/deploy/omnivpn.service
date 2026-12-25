@@ -1,0 +1,18 @@
+[Unit]
+Description=OmniVPN 全维智联 Linux 多核守护进程与 Web 控制台
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/omnivpn
+Environment=OMNIVPN_HOST=0.0.0.0
+Environment=OMNIVPN_PORT=19090
+Environment=OMNIVPN_DATA_DIR=/var/lib/omnivpn
+ExecStart=/usr/bin/node /opt/omnivpn/apps/linux-daemon/dist/server.js
+Restart=always
+RestartSec=3
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

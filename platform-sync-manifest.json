@@ -1,0 +1,31 @@
+{
+  "syncedAt": "2026-12-25T02:36:09.186Z",
+  "uiBuildHash": "d97347942d27",
+  "platforms": [
+    {
+      "platform": "desktop (Windows / macOS / Linux)",
+      "targetDir": "apps\\desktop\\dist-ui",
+      "status": "synced"
+    },
+    {
+      "platform": "linux-daemon (Linux / NAS / Docker / OpenWrt)",
+      "targetDir": "apps\\linux-daemon\\public",
+      "status": "synced"
+    },
+    {
+      "platform": "android (Kotlin + VpnService)",
+      "targetDir": "apps\\android\\app\\src\\main\\assets\\web",
+      "status": "synced"
+    },
+    {
+      "platform": "ios (SwiftUI + NEPacketTunnelProvider)",
+      "targetDir": "apps\\ios\\OmniVPN\\Resources\\web",
+      "status": "synced"
+    },
+    {
+      "platform": "harmonyos (ArkTS + VpnExtensionAbility)",
+      "targetDir": "apps\\harmonyos\\entry\\src\\main\\resources\\rawfile\\web",
+      "status": "synced"
+    }
+  ]
+}

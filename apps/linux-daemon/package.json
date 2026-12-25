@@ -1,0 +1,19 @@
+{
+  "name": "@omnivpn/linux-daemon",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "OmniVPN Linux / NAS / Docker / OpenWrt 无头多核守护进程与 Web 控制台",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "npm run build && node dist/server.js",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@omnivpn/core": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3"
+  }
+}

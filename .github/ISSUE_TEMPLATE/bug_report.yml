@@ -1,0 +1,43 @@
+name: Bug 反馈 / Bug Report
+description: 反馈连接异常、测速/解锁不准、界面错位或闪退等问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台
+      options:
+        - Windows
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux Desktop
+        - Android
+        - Linux Daemon / Docker / OpenWrt
+        - iOS / HarmonyOS
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OmniVPN 版本
+      placeholder: "例如 v1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: protocol
+    attributes:
+      label: 使用的协议与内核（如适用）
+      placeholder: "例如 VLESS Reality / Hysteria2 + sing-box"
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: "请简述操作步骤、预期结果与实际现象"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（请先脱敏节点 IP、UUID、密码与订阅链接）
+      render: text

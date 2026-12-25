@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.26",
+  "description": "OmniVPN HarmonyOS NEXT 主入口模块",
+  "main": "",
+  "author": "OmniVPN",
+  "license": "MIT",
+  "dependencies": {
+    "libomnivpn_core.so": "file:./src/main/cpp/types/libomnivpn_core"
+  }
+}

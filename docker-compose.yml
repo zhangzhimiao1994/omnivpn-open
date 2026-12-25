@@ -1,0 +1,39 @@
+services:
+  # Linux / NAS / VPS 管理面板与代理守护进程
+  # 启动后访问 http://<你的服务器IP>:19090
+  omnivpn-daemon:
+    build:
+      context: .
+      dockerfile: apps/linux-daemon/deploy/Dockerfile
+    container_name: omnivpn-daemon
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    environment:
+      - OMNIVPN_HOST=0.0.0.0
+      - OMNIVPN_PORT=19090
+      - OMNIVPN_DATA_DIR=/data
+    volumes:
+      - omnivpn_daemon_data:/data
+
+  # 自建多端 AES-256-GCM 密文同步中枢（可选）
+  # 默认监听 8787 端口，服务端只存加密后的密文
+  omnivpn-sync:
+    build:
+      context: .
+      dockerfile: sync-server/Dockerfile
+    container_name: omnivpn-sync
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      - OMNISYNC_HOST=0.0.0.0
+      - OMNISYNC_PORT=8787
+      - OMNISYNC_DIR=/data/vaults
+    volumes:
+      - omnivpn_sync_data:/data/vaults
+
+volumes:
+  omnivpn_daemon_data:
+  omnivpn_sync_data:

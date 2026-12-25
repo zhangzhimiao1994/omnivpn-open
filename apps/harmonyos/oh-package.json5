@@ -1,0 +1,7 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "omnivpn-harmonyos",
+  "version": "1.0.0",
+  "description": "OmniVPN（全维智联）HarmonyOS NEXT 鸿蒙原生客户端",
+  "dependencies": {}
+}

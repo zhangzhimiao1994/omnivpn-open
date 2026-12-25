@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "OmniVPN 鸿蒙主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "OmniVPN 跨平台代理与智能分流客户端"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "OmniVPN"
+    },
+    {
+      "name": "reason_manage_vpn",
+      "value": "用于建立系统级加密 VPN 隧道并执行智能分流"
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+name: OmniVPN CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  SING_BOX_VER: "1.14.9"
+
+jobs:
+  test-linux-and-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run test:compliance
+      - run: npm run build:core
+      - run: npm run test
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: npm run build:desktop
+      - run: node scripts/gen-icon.mjs
+      - run: npm run build:linux
+      - run: npm run build:sync
+      - name: Download sing-box Linux binary for real check & runtime tests
+        run: |
+          mkdir -p apps/desktop/resources/cores
+          curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-linux-amd64.tar.gz" -o sb.tar.gz
+          tar -xzf sb.tar.gz
+          cp "sing-box-${SING_BOX_VER}-linux-amd64/sing-box" apps/desktop/resources/cores/sing-box
+          chmod +x apps/desktop/resources/cores/sing-box
+      - name: Run Linux Daemon + Sync Server E2E smoke test
+        run: node scripts/smoke-test.mjs
+      - name: Run 6-platform contract, sing-box check & Linux Electron smoke test
+        run: xvfb-run -a node scripts/test-all-platforms.mjs
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run test
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: npm run build:desktop
+      - run: node scripts/gen-icon.mjs
+      - name: Download sing-box Windows binary for real check & runtime tests
+        shell: pwsh
+        run: |
+          $dest = "apps/desktop/resources/cores"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v${env:SING_BOX_VER}/sing-box-${env:SING_BOX_VER}-windows-amd64.zip" -OutFile "sb-win.zip"
+          Expand-Archive -Path "sb-win.zip" -DestinationPath "sb-win" -Force
+          $exe = Get-ChildItem "sb-win" -Recurse -Filter "sing-box.exe" | Select-Object -First 1
+          Copy-Item $exe.FullName "$dest/sing-box.exe" -Force
+      - name: Run 6-platform contract, sing-box check & Windows Electron smoke test
+        run: node scripts/test-all-platforms.mjs
+
+  test-macos-and-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run test
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: npm run build:desktop
+      - run: node scripts/gen-icon.mjs
+      - name: Download sing-box macOS binary for real check & runtime tests
+        run: |
+          mkdir -p apps/desktop/resources/cores
+          curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-darwin-arm64.tar.gz" -o sb-mac.tar.gz
+          tar -xzf sb-mac.tar.gz
+          cp "sing-box-${SING_BOX_VER}-darwin-arm64/sing-box" apps/desktop/resources/cores/sing-box
+          chmod +x apps/desktop/resources/cores/sing-box
+      - name: Run 6-platform contract, macOS sing-box & Electron smoke test
+        run: node scripts/test-all-platforms.mjs
+      - name: Run iOS Swift core unit tests, sing-box check & dual-edition iOS SDK typecheck
+        run: |
+          swiftc \
+            apps/ios/OmniVPN/L10n.swift \
+            apps/ios/OmniVPN/Models.swift \
+            apps/ios/OmniVPN/NodeUriParser.swift \
+            apps/ios/OmniVPN/SingBoxConfigBuilder.swift \
+            apps/ios/OmniVPN/CloudSyncService.swift \
+            apps/ios/PacketTunnel/IosConfigSanitizer.swift \
+            apps/ios/scripts/test-ios-config.swift \
+            -o /tmp/test-ios-config
+          /tmp/test-ios-config --out /tmp/ios-sanitized.json
+          ./apps/desktop/resources/cores/sing-box check -c /tmp/ios-sanitized.json
+          echo "Typechecking iOS App Store Pure-Native Edition..."
+          xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios16.0-simulator apps/ios/OmniVPN/*.swift
+          echo "Typechecking iOS Personal Full Edition..."
+          xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios16.0-simulator apps/ios/OmniVPNPersonal/*.swift apps/ios/OmniVPN/TunnelManager.swift
+
+  test-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: node scripts/gen-icon.mjs
+      - name: Run Android Kotlin JVM unit tests
+        run: gradle -p apps/android testDebugUnitTest --no-daemon

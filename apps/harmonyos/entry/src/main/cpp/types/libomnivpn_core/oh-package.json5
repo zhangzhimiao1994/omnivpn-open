@@ -1,0 +1,6 @@
+{
+  "name": "libomnivpn_core.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "OmniVPN HarmonyOS N-API 原生内核桥接"
+}

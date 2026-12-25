@@ -1,0 +1,30 @@
+name: 功能与协议建议 / Feature Request
+description: 提议新协议支持、新内核适配、界面改进或开源协作需求
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: 需求类别
+      options:
+        - 新协议 / 新订阅格式
+        - 内核与分流路由
+        - 测速 / 解锁 / 监控
+        - 移动端体验 (Android / iOS / HarmonyOS)
+        - 自托管 / 多端同步
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      placeholder: "这个功能解决什么具体问题？"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式（可选）
+      placeholder: "如有参考协议规范或交互思路可以写在这里"

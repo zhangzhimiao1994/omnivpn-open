@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 下载最新版本 / Releases
+    url: https://github.com/zhangzhimiao1994/omnivpn/releases
+    about: 下载 Windows / macOS / Linux / Android 安装包
+  - name: 安全漏洞私密反馈 / Security Advisories
+    url: https://github.com/zhangzhimiao1994/omnivpn/security/advisories/new
+    about: 请勿在公开 Issue 披露安全漏洞，点击此处私密上报

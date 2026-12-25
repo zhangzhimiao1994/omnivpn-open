@@ -1,0 +1,72 @@
+appId: com.omnivpn.desktop
+productName: OmniVPN
+protocols:
+  - name: OmniVPN
+    schemes:
+      - omnivpn
+electronVersion: "34.5.8"
+npmRebuild: false
+afterPack: scripts/after-pack-mac.mjs
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist-electron/**/*
+  - dist-ui/**/*
+  - build/icon.png
+  - build/icon.ico
+  - preload.cjs
+  - package.json
+  - "!node_modules/**/*"
+extraResources:
+  - from: resources/cores
+    to: cores
+    filter:
+      - "**/*"
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: OmniVPN
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  artifactName: OmniVPN-Setup-${version}-win-x64.${ext}
+portable:
+  artifactName: OmniVPN-Portable-${version}-win-x64.${ext}
+mac:
+  icon: build/icon.png
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  artifactName: OmniVPN-${version}-mac-${arch}.${ext}
+dmg:
+  contents:
+    - x: 130
+      y: 180
+      type: file
+    - x: 410
+      y: 180
+      type: link
+      path: /Applications
+    - x: 270
+      y: 330
+      type: file
+      path: scripts/Fix-macOS-Damaged.command
+linux:
+  icon: build/icon.png
+  category: Network
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  artifactName: OmniVPN-${version}-linux-${arch}.${ext}

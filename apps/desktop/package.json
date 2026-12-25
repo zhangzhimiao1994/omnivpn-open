@@ -1,0 +1,29 @@
+{
+  "name": "@omnivpn/desktop",
+  "version": "1.0.26",
+  "type": "module",
+  "description": "OmniVPN desktop client for Windows, macOS and Linux",
+  "homepage": "https://github.com/zhangzhimiao1994/omnivpn",
+  "author": "zhangzhimiao1994 <195979591@qq.com>",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && node scripts/bundle-main.mjs",
+    "dev": "npm run build && electron .",
+    "pack:win": "npm run build && electron-builder --win nsis portable --x64 --config electron-builder.yml",
+    "pack:linux": "npm run build && electron-builder --linux AppImage deb --x64 --config electron-builder.yml",
+    "pack:mac": "npm run build && electron-builder --mac dmg --arm64 --x64 --config electron-builder.yml",
+    "pack:mac:arm64": "npm run build && electron-builder --mac dmg --arm64 --config electron-builder.yml",
+    "pack:mac:x64": "npm run build && electron-builder --mac dmg --x64 --config electron-builder.yml"
+  },
+  "dependencies": {
+    "@omnivpn/core": "*",
+    "ssh2": "^1.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ssh2": "^1.15.0",
+    "electron": "34.5.8",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.3"
+  }
+}
